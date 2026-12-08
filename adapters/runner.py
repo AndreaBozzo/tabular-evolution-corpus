@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
 from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 
@@ -30,10 +31,11 @@ from tabular_evolution.validate import load_json, scenario_dirs
 
 from . import REGISTRY, load_adapter
 from .base import OPERATIONS, SINGLE_VERSION_OPERATIONS, Adapter
+from .value_outcomes import compare_combined_values
 
 RESULT_SCHEMA = Path("schema") / "result.schema.json"
 RESULTS_DIR = Path("results")
-RECORD_VERSION = "1.3"
+RECORD_VERSION = "1.4"
 RECORD_KEY_FIELDS = ("adapter", "scenario_id", "from", "to", "operation", "mode", "inputs")
 DIRTY_SUFFIX = "-dirty"
 _MACHINES = {"amd64": "x86_64", "aarch64": "arm64"}
@@ -107,7 +109,15 @@ def _inputs(operation: str, from_: str, to: str) -> list[list[str]]:
     return [[from_], [to]] if operation in SINGLE_VERSION_OPERATIONS else [[from_, to], [to, from_]]
 
 
-def _outcome(adapter: Adapter, operation: str, mode: str, paths: list[str]) -> dict[str, Any]:
+def _outcome(
+    adapter: Adapter,
+    operation: str,
+    mode: str,
+    paths: list[str],
+    inputs: list[str],
+    from_version: str,
+    to_version: str,
+) -> dict[str, Any]:
     try:
         result = adapter.read(operation, mode, paths)
     # The engine's answer, recorded as such. BaseException because Rust
@@ -125,10 +135,22 @@ def _outcome(adapter: Adapter, operation: str, mode: str, paths: list[str]) -> d
             "findings": [],
             "column_profiles": None,
             "engine_schema_hints": None,
+            "values": None,
             "error_class": f"{kind.__module__}.{kind.__qualname__}",
             "notes": [message] if message else [],
         }
     seen = adapter.describe(result)  # an exception here is an adapter bug: let it stop the run
+    values: dict[str, dict[str, str]] | None = None
+    if operation == "read_versions_together":
+        if seen.result_table is None:
+            raise AssertionError(f"{adapter.name} {operation} {mode} returned no result_table for value comparison")
+        values = compare_combined_values(
+            seen.result_table,
+            [pq.read_table(path) for path in paths],
+            inputs,
+            from_version,
+            to_version,
+        )
     unmapped = [
         f"{f.name}: {f.native_type} has no equivalent in the corpus type vocabulary"
         for f in seen.fields or []
@@ -147,6 +169,7 @@ def _outcome(adapter: Adapter, operation: str, mode: str, paths: list[str]) -> d
         "findings": seen.findings,
         "column_profiles": [p.to_record() for p in seen.column_profiles] if seen.column_profiles is not None else None,
         "engine_schema_hints": seen.engine_schema_hints,
+        "values": values,
         "error_class": None,
         "notes": unmapped + seen.notes,
     }
@@ -216,7 +239,15 @@ def observe(
                                 "platform": run_platform,
                                 "operation": operation,
                                 "mode": mode,
-                                **_outcome(adapter, operation, mode, [files[i] for i in inputs]),
+                                **_outcome(
+                                    adapter,
+                                    operation,
+                                    mode,
+                                    [files[i] for i in inputs],
+                                    inputs,
+                                    t["from"],
+                                    t["to"],
+                                ),
                             }
                             problems = check_record(record, validator)
                             if problems:

@@ -97,9 +97,11 @@ class DuckDBAdapter(Adapter):
         files = "[" + ", ".join(_sql_string(p) for p in paths) + "]"
         options = ", union_by_name = true" if mode == "union_by_name" else ""
         # One thread: which file a conversion error is reported for does not
-        # depend on scheduling.
+        # depend on scheduling. Fixed UTC session zone keeps TIMESTAMPTZ Arrow
+        # exports identical across host timezones.
         con = duckdb.connect(config={"threads": 1})
         try:
+            con.execute("SET TimeZone = 'UTC'")
             con.execute(f"CREATE TABLE result AS SELECT * FROM read_parquet({files}{options})")
         except BaseException:
             con.close()
@@ -114,9 +116,10 @@ class DuckDBAdapter(Adapter):
             if str(t) != native:
                 raise AssertionError(f"{name}: DESCRIBE says {native}, the relation says {t}")
             fields.append(ResultField(name, corpus_type(t), native, None))
-        counted = result.sql("SELECT count(*) FROM result").fetchone()
-        if counted is None:
+        counted = result.sql("SELECT count(*) FROM result").limit(1).fetchall()
+        if not counted:
             raise AssertionError("count(*) returned no row")
-        (row_count,) = counted
+        ((row_count,),) = counted
+        result_table = result.table("result").to_arrow_table()
         result.close()
-        return Observation(fields, row_count)
+        return Observation(fields, row_count, result_table=result_table)

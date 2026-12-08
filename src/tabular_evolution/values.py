@@ -69,8 +69,10 @@ def _values(array: pa.Array) -> list[Any]:
         or pat.is_decimal(t)
         or pat.is_string(t)
         or pat.is_large_string(t)
+        or pat.is_string_view(t)
         or pat.is_binary(t)
         or pat.is_large_binary(t)
+        or pat.is_binary_view(t)
         or pat.is_date(t)
     ):
         return array.to_pylist()

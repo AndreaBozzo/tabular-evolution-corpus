@@ -29,8 +29,8 @@
   ],
   "properties": {
     "schema_version": {
-      "description": "Version of this record format, independent of the manifest schema_version. 1.3 adds replace, merge and dlt schema hints.",
-      "enum": ["1.2", "1.3"]
+      "description": "Version of this record format, independent of the manifest schema_version. 1.3 adds replace, merge and dlt schema hints; 1.4 adds per-path value outcomes for combined reads.",
+      "enum": ["1.2", "1.3", "1.4"]
     },
     "corpus_version": {
       "description": "The corpus release the fixtures belong to, e.g. 0.1.0.",
@@ -94,9 +94,15 @@
       "items": { "$ref": "#/$defs/column_profile" }
     },
     "engine_schema_hints": {
-      "description": "The engine's own stored attributes for each loaded column, keyed by the names in result_schema, when the engine keeps a schema apart from the destination (dlt, in format 1.3). Null otherwise.",
+      "description": "The engine's own stored attributes for each loaded column, keyed by the names in result_schema, when the engine keeps a schema apart from the destination (dlt, in format 1.3+). Null otherwise.",
       "type": ["object", "null"],
       "additionalProperties": { "type": "object" }
+    },
+    "values": {
+      "description": "Per-path value outcomes for a completed combined read, keyed by flattened path, when values differed or an absent field received non-null values. Empty object when all compared values matched; null for errors and other operations.",
+      "type": ["object", "null"],
+      "propertyNames": { "type": "string", "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/value_outcome" }
     },
     "error_class": {
       "description": "Qualified class name of the exception the engine raised; null when status is success.",
@@ -115,15 +121,30 @@
       "then": {
         "properties": {
           "operation": { "not": { "enum": ["replace_table", "merge_into_table"] } },
-          "engine_schema_hints": false
+          "engine_schema_hints": false,
+          "values": false
         }
-      },
-      "else": { "required": ["engine_schema_hints"] }
+      }
+    },
+    {
+      "if": { "properties": { "schema_version": { "const": "1.3" } } },
+      "then": {
+        "required": ["engine_schema_hints"],
+        "properties": {
+          "values": false
+        }
+      }
+    },
+    {
+      "if": { "properties": { "schema_version": { "const": "1.4" } } },
+      "then": {
+        "required": ["engine_schema_hints", "values"]
+      }
     },
     {
       "if": {
         "properties": {
-          "schema_version": { "const": "1.3" },
+          "schema_version": { "enum": ["1.3", "1.4"] },
           "adapter": { "const": "dlt" },
           "status": { "const": "success" }
         }
@@ -135,6 +156,25 @@
         }
       },
       "else": { "properties": { "engine_schema_hints": { "type": "null" } } }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": { "const": "1.4" },
+          "status": { "const": "success" },
+          "operation": { "const": "read_versions_together" }
+        }
+      },
+      "then": {
+        "properties": {
+          "values": { "type": "object" }
+        }
+      },
+      "else": {
+        "properties": {
+          "values": { "type": "null" }
+        }
+      }
     },
     {
       "if": { "properties": { "status": { "const": "success" } } },
@@ -249,6 +289,18 @@
           "description": "Fraction of rows with a null value; null when there are zero rows.",
           "type": ["number", "null"], "minimum": 0, "maximum": 1
         }
+      }
+    },
+    "half_value_outcome": {
+      "enum": ["same", "changed", "nulled", "absent_null", "absent_non_null"]
+    },
+    "value_outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "$ref": "#/$defs/half_value_outcome" },
+        "to": { "$ref": "#/$defs/half_value_outcome" }
       }
     }
   }

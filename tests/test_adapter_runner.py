@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from conftest import ROOT
 
@@ -42,11 +44,19 @@ class FakeAdapter(Adapter):
             raise ValueError("strict refuses " + " ".join(paths))
         for p in paths:
             assert Path(p).is_file(), p  # relative to the corpus root
-        return paths
+        table = (
+            pa.concat_tables([pq.read_table(p) for p in paths], promote_options="permissive")
+            if operation == "read_versions_together"
+            else None
+        )
+        return paths, table
 
     def describe(self, result: Any) -> Observation:
+        paths, table = result
         return Observation(
-            [ResultField("id", "int64", "I64", None), ResultField("x", None, "Weird", None)], len(result)
+            [ResultField("id", "int64", "I64", None), ResultField("x", None, "Weird", None)],
+            len(paths),
+            result_table=table,
         )
 
 
@@ -148,8 +158,9 @@ def test_phase_two_operations_keep_modes_and_operation_specific_outcomes() -> No
         ("profile_each_version", "default", ["v0"]),
         ("profile_each_version", "default", ["v1"]),
     ]
-    assert {r["schema_version"] for r in records} == {"1.3"}
+    assert {r["schema_version"] for r in records} == {"1.4"}
     assert all(r["engine_schema_hints"] is None for r in records)
+    assert all(r["values"] is None for r in records)
     assert records[4]["exit_code"] == 1
     assert records[4]["findings"] == ["Contract tool says invalid: changed type"]
     assert records[4]["status"] == "success"

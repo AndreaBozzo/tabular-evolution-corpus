@@ -159,7 +159,7 @@ class DltAdapter(Adapter):
                 pipeline.deactivate()
             with duckdb.connect(str(database), read_only=True) as con:
                 described = con.sql('DESCRIBE "corpus"."versions"').fetchall()
-                counted = con.sql('SELECT count(*) FROM "corpus"."versions"').fetchone()
+                counted = con.execute('SELECT count(*) FROM "corpus"."versions"').fetchone()
                 if counted is None:
                     raise AssertionError("count(*) returned no row")
                 return DltResult(

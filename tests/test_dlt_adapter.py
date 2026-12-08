@@ -265,13 +265,25 @@ def test_destination_error_omits_job_identifiers() -> None:
     )
 
 
+def _duckdb_release() -> tuple[int, int]:
+    import duckdb
+
+    major, minor = duckdb.__version__.split(".")[:2]
+    return int(major), int(minor)
+
+
 def test_schema_update_error_omits_internal_table_order() -> None:
-    from dlt.destinations.exceptions import DatabaseTransientException
+    from dlt.destinations.exceptions import DatabaseTerminalException, DatabaseTransientException
 
     paths = [str(ROOT / "fixtures/add_required_column" / f"{version}.parquet") for version in ("v0", "v1")]
-    with pytest.raises(DatabaseTransientException) as error:
-        dlt_adapter.DltAdapter().read("append_to_table", "default", paths)
-    assert str(error.value) == "Parser Error: Adding columns with constraints not yet supported"
+    if _duckdb_release() >= (2, 0):
+        with pytest.raises(DatabaseTerminalException) as error:
+            dlt_adapter.DltAdapter().read("append_to_table", "default", paths)
+        assert str(error.value) == "Constraint Error: NOT NULL constraint failed: versions.country_code"
+    else:
+        with pytest.raises(DatabaseTransientException) as error:
+            dlt_adapter.DltAdapter().read("append_to_table", "default", paths)
+        assert str(error.value) == "Parser Error: Adding columns with constraints not yet supported"
 
 
 @pytest.mark.parametrize("mode", ["default", "filesystem"])

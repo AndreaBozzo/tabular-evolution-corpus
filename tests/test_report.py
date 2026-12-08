@@ -83,9 +83,9 @@ def test_committed_records_reproduce_with_the_installed_engine(path: Path, monke
     if here.split("-")[1] != first["platform"].split("-")[1]:
         pytest.skip(f"recorded on {first['platform']}, running on {here}")
     identity = CorpusIdentity(first["corpus_version"], first["corpus_revision"])
-    legacy = first["schema_version"] == "1.2" and first["schema_version"] != RECORD_VERSION
+    legacy = first["schema_version"] != RECORD_VERSION
     if legacy:
-        # Replay the operation and mode matrix that was published with format 1.2.
+        # Replay the operation and mode matrix that was published with an earlier record format.
         recorded_modes = {(r["operation"], r["mode"]) for r in records}
         monkeypatch.setattr(
             adapter,
@@ -98,7 +98,10 @@ def test_committed_records_reproduce_with_the_installed_engine(path: Path, monke
     fresh = [{**r, "platform": first["platform"]} for r in observe(ROOT, adapter, identity)]
     if legacy:
         for record in fresh:
-            record.pop("engine_schema_hints")
+            if first["schema_version"] == "1.2":
+                record.pop("engine_schema_hints")
+            if first["schema_version"] in ("1.2", "1.3"):
+                record.pop("values")
             record["schema_version"] = first["schema_version"]
     differing = [record_key(old) for old, new in zip(records, fresh, strict=False) if old != new]
     assert len(fresh) == len(records)
@@ -228,3 +231,66 @@ def test_a_result_that_follows_one_rule_does_not_depend_on_order(forward: Any, r
 )
 def test_a_result_that_changes_with_the_order_is_detected(forward: Any, reversed_: Any) -> None:
     assert _order_dependent(forward, reversed_, ALONE)
+
+
+def test_observation_tables_include_value_changes_in_combined_reads(tmp_path: Path) -> None:
+    sid = "decimal_scale_increase"
+    shutil.copytree(ROOT / "fixtures" / sid, tmp_path / "fixtures" / sid)
+    base = {
+        "schema_version": "1.4",
+        "corpus_version": "0.4.0",
+        "corpus_revision": "0" * 40,
+        "scenario_id": sid,
+        "from": "v0",
+        "to": "v1",
+        "adapter_version": "1.0.0",
+        "platform": "linux-x86_64",
+        "exit_code": None,
+        "findings": [],
+        "column_profiles": None,
+        "engine_schema_hints": None,
+        "error_class": None,
+        "notes": [],
+    }
+    schema_v0 = [
+        {"name": "id", "type": "int64", "native_type": "int64", "nullable": None},
+        {"name": "price", "type": "decimal128(9, 2)", "native_type": "DECIMAL(9,2)", "nullable": None},
+    ]
+    records = [
+        {
+            **base,
+            "adapter": adapter,
+            "operation": "read_each_version",
+            "mode": "default",
+            "inputs": [version],
+            "status": "success",
+            "result_schema": schema_v0,
+            "row_count": 6,
+            "values": None,
+        }
+        for adapter in ("duckdb", "polars")
+        for version in ("v0", "v1")
+    ] + [
+        {
+            **base,
+            "adapter": adapter,
+            "operation": "read_versions_together",
+            "mode": mode,
+            "inputs": inputs,
+            "status": "success",
+            "result_schema": schema_v0,
+            "row_count": 12,
+            "values": {"price": {"from": "same", "to": "changed"}} if adapter == "duckdb" else {},
+        }
+        for adapter, mode in (("duckdb", "positional"), ("polars", "default"))
+        for inputs in (["v0", "v1"], ["v1", "v0"])
+    ]
+    validator = result_validator(ROOT)
+    assert all(check_record(r, validator) == [] for r in records)
+    results_dir = tmp_path / "results"
+    for adapter in ("duckdb", "polars"):
+        write_results(results_dir / f"{adapter}.jsonl", [r for r in records if r["adapter"] == adapter])
+    report = render(tmp_path, results_dir)
+    assert "**Value changes in combined reads.**" in report
+    assert "`price` (v1 changed)" in report
+    assert "Adapters or modes disagree on 1 of 1 transitions." in report

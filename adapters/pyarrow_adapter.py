@@ -53,4 +53,4 @@ class PyArrowDatasetAdapter(Adapter):
 
     def describe(self, result: pa.Table) -> Observation:
         fields = [ResultField(f.name, corpus_type(f.type), str(f.type), f.nullable) for f in result.schema]
-        return Observation(fields, result.num_rows)
+        return Observation(fields, result.num_rows, result_table=result)

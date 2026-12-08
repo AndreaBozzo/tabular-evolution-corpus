@@ -277,15 +277,17 @@ mode and emits one result record per engine call, validated against
 the manifest):
 
 ```json
-{"schema_version": "1.3", "corpus_version": "0.3.0", "corpus_revision": "<40-hex commit>",
+{"schema_version": "1.4", "corpus_version": "0.4.0", "corpus_revision": "<40-hex commit>",
  "scenario_id": "timestamp_naive_to_utc", "from": "v0", "to": "v1", "inputs": ["v0", "v1"],
- "adapter": "duckdb", "adapter_version": "1.5.5", "platform": "linux-x86_64",
+ "adapter": "duckdb", "adapter_version": "2.0.1", "platform": "linux-x86_64",
  "operation": "read_versions_together", "mode": "union_by_name",
  "status": "success",
  "result_schema": [{"name": "event_time", "type": null,
                     "native_type": "TIMESTAMP WITH TIME ZONE", "nullable": null}],
  "row_count": 10, "exit_code": null, "findings": [], "column_profiles": null,
- "engine_schema_hints": null, "error_class": null, "notes": []}
+ "engine_schema_hints": null,
+ "values": {"event_time": {"from": "changed", "to": "same"}},
+ "error_class": null, "notes": []}
 ```
 
 - **Corpus identity.** `corpus_version` names a release; `corpus_revision`
@@ -326,6 +328,16 @@ the manifest):
   identifier vocabulary and result format 1.3. A successful dlt result records
   its stored column attributes in `engine_schema_hints`, keyed by the names in `result_schema`.
   Other results in this format carry null.
+- **Value outcomes of combined reads (format 1.4).** A completed
+  `read_versions_together` call compares its materialized result table against
+  the two input files using `values.py` (`flatten` and `same`), after pinning
+  DuckDB's session time zone to `UTC` so `TIMESTAMPTZ` exports match across
+  hosts. Each half is classified per flattened path as `same`, `changed`,
+  `nulled`, `absent_null` (path absent in that input and filled only with
+  nulls), or `absent_non_null` (path absent in that input and filled with
+  non-null values). `values` maps each path whose `(from, to)` pair differs
+  from `same` and `absent_null` to `{"from": ..., "to": ...}`, and is `{}` when
+  all compared values matched. Errors and all other operations record `values: null`.
 - **Types.** `type` is the corpus type vocabulary where the engine's type has
   a clear equivalent, otherwise null; `native_type` is always the engine's own
   spelling. `nullable` is null for engines that record no nullability. A

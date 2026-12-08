@@ -69,11 +69,10 @@ def test_error_records_come_from_the_engine(name: str) -> None:
     would be an adapter bug recorded as an engine answer."""
     errors = [r["error_class"] for r in adapter_records(name) if r["status"] == "error"]
     if name == "deltalake":
-        # delta-rs 1.6.6 itself raises builtins.Exception for the out-of-range
-        # int-to-float cast (checked by a direct library call in the Delta test)
-        # and for a merge of UserId with userid (rename_case_only, both orders):
+        # delta-rs 1.7.0 itself raises builtins.Exception for a merge of
+        # UserId with userid (rename_case_only, both orders):
         # "Schema error: Duplicate field name (case-insensitive)".
-        assert [e for e in errors if e.startswith("builtins.")] == ["builtins.Exception"] * 4
+        assert [e for e in errors if e.startswith("builtins.")] == ["builtins.Exception"] * 2
     else:
         assert [e for e in errors if e.startswith("builtins.")] == []
 
@@ -206,6 +205,7 @@ POLARS_TYPES: list[tuple[str, Callable[[Any], Any], str | None]] = [
     ("Datetime-ns-UTC", lambda pl: pl.Datetime("ns", "UTC"), "timestamp[ns, tz=UTC]"),
     ("Decimal", lambda pl: pl.Decimal(9, 4), "decimal128(9, 4)"),
     ("List", lambda pl: pl.List(pl.Int32), "list<int32>"),
+    ("Map", lambda pl: pl.Map(pl.String, pl.Int32), "map<string, int32>"),
     ("Struct", lambda pl: pl.Struct({"key": pl.String, "value": pl.Int64}), "struct<key: string, value: int64>"),
     (
         "List-of-Struct",

@@ -70,6 +70,43 @@ def _signature(record: dict[str, Any]) -> Any:
     return "error" if record["status"] == "error" else (record["row_count"], _schema_key(record))
 
 
+def _values_key(record: dict[str, Any]) -> tuple[tuple[str, str, str], ...]:
+    return tuple(sorted((path, v["from"], v["to"]) for path, v in (record.get("values") or {}).items()))
+
+
+def _format_values(values: dict[str, dict[str, str]] | None, from_: str, to: str) -> str:
+    if not values:
+        return "unchanged"
+    parts = []
+    for path, outcome in values.items():
+        sides = []
+        if outcome["from"] not in ("same", "absent_null"):
+            sides.append(f"{from_} {outcome['from']}")
+        if outcome["to"] not in ("same", "absent_null"):
+            sides.append(f"{to} {outcome['to']}")
+        parts.append(f"`{path}` ({', '.join(sides)})")
+    return "; ".join(parts)
+
+
+def _value_pair_cell(forward: dict[str, Any], reversed_: dict[str, Any] | None, from_: str, to: str) -> str:
+    def one(record: dict[str, Any]) -> str:
+        if record["status"] == "error":
+            return f"error: `{record['error_class'].rsplit('.', 1)[-1]}`"
+        return _format_values(record.get("values"), from_, to)
+
+    if reversed_ is None:
+        return "-" if not forward.get("values") else one(forward)
+    if not forward.get("values") and not reversed_.get("values"):
+        return "-"
+    if (
+        forward["status"] == "success"
+        and reversed_["status"] == "success"
+        and forward.get("values") == reversed_.get("values")
+    ):
+        return one(forward)
+    return f"`{from_}, {to}`: {one(forward)}; `{to}, {from_}`: {one(reversed_)}"
+
+
 def _relative(record: dict[str, Any], alone: dict[str, dict[str, Any]]) -> str:
     """How a combined read relates to the same engine's reads of each version."""
     if record["status"] == "error":
@@ -196,7 +233,7 @@ def render(root: Path, results_dir: Path) -> str:
     def schema_of(sid: str, version_id: str) -> list[dict[str, Any]]:
         return next(v["schema"] for v in manifests[sid]["versions"] if v["id"] == version_id)
 
-    together_rows, each_rows, agreeing, order_rows = [], [], [], []
+    together_rows, each_rows, agreeing, order_rows, value_rows = [], [], [], [], []
     for key in sorted(grouped):
         sid, from_, to = key
         cells = grouped[key]
@@ -210,7 +247,7 @@ def render(root: Path, results_dir: Path) -> str:
         }
         relations = [_relative(r, alone[r["adapter"]]) for r in outcomes]
         rows = row_count(sid, from_) + row_count(sid, to)
-        if len({(rel, r["row_count"]) for rel, r in zip(relations, outcomes, strict=True)}) > 1:
+        if len({(rel, r["row_count"], _values_key(r)) for rel, r in zip(relations, outcomes, strict=True)}) > 1:
             focus = _focus(transition(key)) or _columns_of_disagreement(outcomes)
             together_rows.append(
                 [label, *(_cell(r, focus, rows, rel) for r, rel in zip(outcomes, relations, strict=True))]
@@ -241,6 +278,16 @@ def render(root: Path, results_dir: Path) -> str:
                         ),
                     ]
                 )
+
+        if any(
+            (r is not None and bool(r.get("values"))) for pair in zip(outcomes, reversed_, strict=True) for r in pair
+        ):
+            value_rows.append(
+                [
+                    label,
+                    *(_value_pair_cell(f, r, from_, to) for f, r in zip(outcomes, reversed_, strict=True)),
+                ]
+            )
 
         pairs = [cells[("read_each_version", a, m)] for a, m in modes["read_each_version"]]
         if len({tuple(_signature(r) for r in pair) for pair in pairs}) > 1:
@@ -288,6 +335,20 @@ def render(root: Path, results_dir: Path) -> str:
             *_table(
                 ["transition", *(f"{ENGINE_NAMES.get(a, a)} `{m}`" for a, m in modes["read_versions_together"])],
                 order_rows,
+            ),
+            "",
+        ]
+    if value_rows:
+        out += [
+            f"**Value changes in combined reads.** Each completed two-version read is compared with the input "
+            f"files using the corpus value equality (`values.py`). The {len(value_rows)} of {total} transitions "
+            "below are the ones where at least one mode changed values (`changed`), turned non-null values to null "
+            "(`nulled`), or placed non-null values into a column absent from that version (`absent_non_null`). "
+            "`-`: all compared values matched or both orders raised an error.",
+            "",
+            *_table(
+                ["transition", *(f"{ENGINE_NAMES.get(a, a)} `{m}`" for a, m in modes["read_versions_together"])],
+                value_rows,
             ),
             "",
         ]

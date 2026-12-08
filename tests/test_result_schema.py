@@ -135,6 +135,34 @@ def test_dlt_table_operations_and_hints_follow_record_version(operation: str) ->
     assert check_record(with_changes(record, schema_version="1.2"), VALIDATOR)
 
 
+def test_format_1_4_records_combined_value_outcomes() -> None:
+    base = with_changes(SUCCESS, schema_version="1.4", engine_schema_hints=None, values={})
+    assert check_record(base, VALIDATOR) == []
+    changed = with_changes(base, values={"event_time": {"from": "changed", "to": "same"}})
+    assert check_record(changed, VALIDATOR) == []
+    nulled = with_changes(base, values={"a": {"from": "nulled", "to": "absent_non_null"}})
+    assert check_record(nulled, VALIDATOR) == []
+    dlt_write = with_changes(
+        base,
+        adapter="dlt",
+        operation="append_to_table",
+        engine_schema_hints={"id": {"data_type": "bigint"}, "event_time": {"data_type": "timestamp"}},
+        values=None,
+    )
+    assert check_record(dlt_write, VALIDATOR) == []
+    err = with_changes(ERROR, schema_version="1.4", engine_schema_hints=None, values=None)
+    assert check_record(err, VALIDATOR) == []
+
+    # Invalid cases for 1.4 and version gating for values
+    assert check_record(with_changes(base, values=None), VALIDATOR)
+    assert check_record(with_changes(base, values={"event_time": {"from": "bad", "to": "same"}}), VALIDATOR)
+    assert check_record(with_changes(base, values={"": {"from": "changed", "to": "same"}}), VALIDATOR)
+    assert check_record(with_changes(base, operation="read_each_version", inputs=["v0"], values={}), VALIDATOR)
+    assert check_record(with_changes(err, values={}), VALIDATOR)
+    assert check_record(with_changes(SUCCESS, schema_version="1.3", engine_schema_hints=None, values={}), VALIDATOR)
+    assert check_record(with_changes(SUCCESS, values={}), VALIDATOR)
+
+
 def test_nonfinite_profile_ratio_is_rejected_as_non_json() -> None:
     record = with_changes(
         SUCCESS,

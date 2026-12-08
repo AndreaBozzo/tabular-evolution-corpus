@@ -41,11 +41,22 @@ def test_each_call_cleans_up_its_temporary_table(tmp_path: Path, monkeypatch: py
     assert list(tmp_path.iterdir()) == []
 
 
-def test_builtin_cast_error_is_raised_by_delta_rs(tmp_path: Path) -> None:
+def test_cast_and_case_collision_errors_come_from_delta_rs(tmp_path: Path) -> None:
     from deltalake import write_deltalake
+    from deltalake.exceptions import SchemaMismatchError
 
-    location = tmp_path / "table"
-    write_deltalake(location, pq.read_table(ROOT / "fixtures/int64_to_float64/v0.parquet"))
-    with pytest.raises(Exception, match="Can't cast value") as error:
-        write_deltalake(location, pq.read_table(ROOT / "fixtures/int64_to_float64/v1.parquet"), mode="append")
+    cast_location = tmp_path / "cast_table"
+    write_deltalake(cast_location, pq.read_table(ROOT / "fixtures/int64_to_float64/v0.parquet"))
+    with pytest.raises(SchemaMismatchError, match="Cannot cast field measurement from Float64 to Int64"):
+        write_deltalake(cast_location, pq.read_table(ROOT / "fixtures/int64_to_float64/v1.parquet"), mode="append")
+
+    case_location = tmp_path / "case_table"
+    write_deltalake(case_location, pq.read_table(ROOT / "fixtures/rename_case_only/v0.parquet"))
+    with pytest.raises(Exception, match="Duplicate field name") as error:
+        write_deltalake(
+            case_location,
+            pq.read_table(ROOT / "fixtures/rename_case_only/v1.parquet"),
+            mode="append",
+            schema_mode="merge",
+        )
     assert type(error.value).__module__ == "builtins"

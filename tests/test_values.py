@@ -76,3 +76,8 @@ def test_flatten_separates_struct_validity_from_children() -> None:
     struct = pa.struct([pa.field("a", pa.int64())])
     table = pa.table({"s": pa.array([{"a": 1}, None, {"a": None}], struct)})
     assert flatten(table) == {"s": [True, None, True], "s.a": [1, None, None]}
+
+
+def test_view_types_extract_to_canonical_strings_and_bytes() -> None:
+    assert column_values(pa.array(["alpha", None], pa.string_view())) == ["alpha", None]
+    assert column_values(pa.array([b"\x00\xff", None], pa.binary_view())) == [b"\x00\xff", None]

@@ -16,7 +16,7 @@ the equivalent is clear:
   offset width, so the plain variant stands for all of them;
 - Datetime(unit, zone) is `timestamp[unit]` or `timestamp[unit, tz=zone]`;
 - Decimal(p, s) is `decimal128(p, s)`;
-- List and Struct map member by member; Polars records no nullability, so
+- List, Map and Struct map member by member; Polars records no nullability, so
   members carry no `not null` and `nullable` is null.
 
 The report (adapters/report.py) compares every combined read with the same
@@ -25,8 +25,7 @@ disagreement between modes; it only decides how Polars lines up with other
 engines when each reads one file.
 
 Anything else (Categorical, Enum, Array, Int128, ...) has no clear
-equivalent; the runner then records the dtype verbatim in `notes`. A Parquet
-map reads as a list of key/value structs, and is recorded as such.
+equivalent; the runner then records the dtype verbatim in `notes`.
 
 Out of scope for now: `scan_parquet`'s explicit schema, missing/extra-column
 and cast options.
@@ -70,6 +69,10 @@ def corpus_type(t: pl.DataType | DataTypeClass) -> str | None:
     if isinstance(t, pl.List):
         inner = corpus_type(t.inner)
         return None if inner is None else f"list<{inner}>"
+    if isinstance(t, pl.Map):
+        key = corpus_type(t.key)
+        value = corpus_type(t.value)
+        return None if key is None or value is None else f"map<{key}, {value}>"
     if isinstance(t, pl.Struct):
         members = [(f.name, corpus_type(f.dtype)) for f in t.fields]
         if any(m is None for _, m in members):
@@ -98,4 +101,4 @@ class PolarsAdapter(Adapter):
 
     def describe(self, result: pl.DataFrame) -> Observation:
         fields = [ResultField(name, corpus_type(t), str(t), None) for name, t in result.schema.items()]
-        return Observation(fields, result.height)
+        return Observation(fields, result.height, result_table=result.to_arrow())

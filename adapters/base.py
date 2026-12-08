@@ -16,6 +16,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+import pyarrow as pa
+
 OPERATIONS = (
     "read_each_version",
     "read_versions_together",
@@ -65,6 +67,7 @@ class Observation:
     findings: list[str] = field(default_factory=list)
     column_profiles: list[ColumnProfile] | None = None
     engine_schema_hints: dict[str, dict[str, Any]] | None = None
+    result_table: pa.Table | None = None
 
 
 class Adapter(ABC):
