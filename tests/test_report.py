@@ -124,7 +124,7 @@ def test_observation_tables_include_replace_and_merge(tmp_path: Path) -> None:
     assert append
     records = [
         {
-            **record,
+            **{k: v for k, v in record.items() if k != "values"},
             "operation": operation,
             "schema_version": "1.3",
             "engine_schema_hints": {field["name"]: {} for field in record["result_schema"]},
